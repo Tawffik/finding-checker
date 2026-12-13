@@ -100,6 +100,12 @@ fixtures/              sixteen submissions: fourteen stations, two with a
 patches/               the instance-secret patch series for the lab
 ```
 
+## If the lab's own suite shows exactly six failures
+
+The lab starts its third-party target on port 4100. If something already holds
+that port, the six target checks fail and look like lab defects. Stop whatever
+is listening there and run it again before debugging anything else.
+
 ## What it does not do
 
 - It does not judge the finding's severity or whether it is worth reporting.
