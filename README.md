@@ -8,6 +8,10 @@ answer is not a way through.
 The lab is a dependency, not part of this repository. The checker starts it,
 never edits it.
 
+```bash
+git clone https://github.com/Tawffik/web-security-lab
+```
+
 ## Run it
 
 ```bash
@@ -19,8 +23,11 @@ Exit 0 only when every gate passes. `--json out.json` writes the full record;
 `--naive` adds the "fix that fails" build as a third arm; `--instance-secret`
 seeds the lab as one learner's instance (see below).
 
-Requirements: Node 22.5 or newer, and a checkout of the lab at commit
-`688efd3` (build `bd155a05`). Nothing else; no install, no dependencies.
+Requirements: Node 22.5 or newer, and a checkout of
+[the lab](https://github.com/Tawffik/web-security-lab) beside this one. The
+checker reads the lab's head itself and prints it with every verdict, so it
+tells you which build answered instead of asking you to trust a hash in this
+file. Nothing else; no install, no dependencies.
 
 ## What it does
 
@@ -68,8 +75,11 @@ checklist item: one run that actually waits, done outside that limit.
 The lab seed used to be identical everywhere, so a friend's finding replayed
 exactly. `patches/0001-instance-secret.patch` adds `src/instance.js`: with
 `LAB_INSTANCE_SECRET` set, the seeded tenant, user, product and order ids are
-derived from it, keeping every relationship. It applies on top of `688efd3` and
-changes no station behaviour.
+derived from it, keeping every relationship. It applies to a lab checkout and
+changes no station behaviour. To run seeded, apply
+`patches/0001-instance-secret.patch` to your lab checkout; the patch lives here
+and not in the lab, because the lab is the build the episodes quote and it
+should not move again.
 
 The lab's own suite runs 110/110 on the default path and fails on a seeded one,
 by design: its assertions name order 1001 and 2001, which is exactly what the
@@ -100,8 +110,9 @@ src/api.js             the HTTP client a submission gets as ctx.api
 src/ws.js              a WebSocket client, for station 11
 src/prose.js           the four deterministic checks
 src/clock-shim.js      the preload behind ctx.clock.advance
-fixtures/              sixteen submissions: fourteen stations, two with a
-                       second claim each (s4, s13)
+fixtures/              seventeen modules: fourteen stations, with a second
+                       claim for s4 and s13, and one seeded-instance example
+scripts/realtime-expiry.js  the release check that actually waits
 patches/               the instance-secret patch series for the lab
 ```
 
