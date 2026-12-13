@@ -71,6 +71,11 @@ exactly. `patches/0001-instance-secret.patch` adds `src/instance.js`: with
 derived from it, keeping every relationship. It applies on top of `688efd3` and
 changes no station behaviour.
 
+The lab's own suite runs 110/110 on the default path and fails on a seeded one,
+by design: its assertions name order 1001 and 2001, which is exactly what the
+secret moves. The suite proves the default seed; the checker is what proves a
+claim about a seeded instance.
+
 The lab then serves `GET /lab/instance` with a fingerprint (a hash, never the
 secret). A submission records it in `meta.instance`. The checker compares it
 before the first request and refuses a foreign finding by name instead of
