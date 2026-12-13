@@ -1,0 +1,110 @@
+# finding-checker
+
+Replays a learner's submitted finding against the frozen security lab and
+decides whether the claim runs: it must succeed on the vulnerable build and fail
+on the fixed one. The answer is the learner's own claim, so recognising the
+answer is not a way through.
+
+The lab is a dependency, not part of this repository. The checker starts it,
+never edits it.
+
+## Run it
+
+```bash
+node check.js --lab ../lab/security-lab --station s5 \
+              --submission fixtures/s5-bola-order-read.js
+```
+
+Exit 0 only when every gate passes. `--json out.json` writes the full record;
+`--naive` adds the "fix that fails" build as a third arm; `--instance-secret`
+seeds the lab as one learner's instance (see below).
+
+Requirements: Node 22.5 or newer, and a checkout of the lab at commit
+`688efd3` (build `bd155a05`). Nothing else; no install, no dependencies.
+
+## What it does
+
+For each arm it starts a lab process on a free port with a throwaway data
+directory and `LAB_MODE` forced to that build. The build is forced in the
+environment, not requested with a header, so a submission cannot choose which
+arm answers it.
+
+| gate | rule |
+|---|---|
+| control | must succeed on both arms. If it fails, the endpoint is broken and the attack proves nothing. |
+| attack, `impact` | must succeed on the vulnerable build and fail on the fixed one. |
+| attack, `rejection` | must fail on **both** builds: the claim is that the thing cannot be done. |
+| stillWorks | optional; the rest of the app must keep working on both arms (default: 2xx). |
+| four prose checks | see [SUBMISSION.md](SUBMISSION.md). |
+
+There is one code path for all fourteen stations. A station's difference lives
+in its submission module, never in a branch here.
+
+Two details worth knowing, because they are where the verdict is won:
+
+- **Read the value, not the status.** s2's naive build answers `201` with the
+  client's price ignored, and s10's traversal answers `201` and writes nothing
+  to disk. A checker that trusts status codes passes both lies.
+- **The fixed arm is the only arm where the attack must fail.** On the naive
+  arm the episode's own attack has to walk past the patch, or the patch is not
+  the one the episode shows.
+
+## The clock, stated plainly
+
+Two claims need a timestamp to be old: s4's reset token (15 minutes) and s13's
+`exp` (15 minutes). Instead of sleeping, the runner starts the lab with a small
+preload (`src/clock-shim.js`) and a file holding an offset. A submission calls
+`ctx.clock.advance(ms)`, and the lab process's `Date.now()` moves forward.
+
+Nothing in the lab changes and no verdict is faked: the code path that decides
+whether a timestamp is old enough is the same one a real wait would take, and
+the token really is sixteen minutes old by the verifier's own clock. It is done
+this way because a 32-minute run does not survive the command limit where the
+checker is exercised. Real-time confirmation of both expiry claims is a release
+checklist item: one run that actually waits, done outside that limit.
+
+## Per-learner instances
+
+The lab seed used to be identical everywhere, so a friend's finding replayed
+exactly. `patches/0001-instance-secret.patch` adds `src/instance.js`: with
+`LAB_INSTANCE_SECRET` set, the seeded tenant, user, product and order ids are
+derived from it, keeping every relationship. It applies on top of `688efd3` and
+changes no station behaviour.
+
+The lab then serves `GET /lab/instance` with a fingerprint (a hash, never the
+secret). A submission records it in `meta.instance`. The checker compares it
+before the first request and refuses a foreign finding by name instead of
+scoring it:
+
+```
+s5 [vuln] -> FAIL: recorded against another instance (deadbeefdeadbeef),
+                   this one is 6a04a95314053ecf
+```
+
+Run the checker with `--instance-secret <secret>` (or `CHECKER_INSTANCE_SECRET`)
+to seed the arms as that learner.
+
+## Layout
+
+```
+check.js               CLI: one submission in, one verdict out
+SUBMISSION.md          the frozen format, the four checks, every word they read
+src/runner.js          the one runner: arms, control, attack, regression, verdict
+src/arms.js            one lab process per arm, forced build, throwaway data
+src/api.js             the HTTP client a submission gets as ctx.api
+src/ws.js              a WebSocket client, for station 11
+src/prose.js           the four deterministic checks
+src/clock-shim.js      the preload behind ctx.clock.advance
+fixtures/              sixteen submissions: fourteen stations, two with a
+                       second claim each (s4, s13)
+patches/               the instance-secret patch series for the lab
+```
+
+## What it does not do
+
+- It does not judge the finding's severity or whether it is worth reporting.
+  That is the report's job, and the four prose checks only read fields.
+- It does not prove script execution for s8. The stored markup is proved; a
+  browser runs it. The submission's own metadata says so.
+- It does not run the lab's own suite. `npm test` in the lab is what proves the
+  lab; this proves a claim about it.

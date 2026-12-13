@@ -1,0 +1,16 @@
+{
+  "name": "finding-checker",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Replays a learner's submitted finding against the frozen security lab: must succeed on the vulnerable build, must fail on the fixed build.",
+  "engines": {
+    "node": ">=22.5.0"
+  },
+  "bin": {
+    "finding-check": "check.js"
+  },
+  "scripts": {
+    "check:s5": "node check.js --lab ../lab/security-lab --station s5 --submission fixtures/s5-bola-order-read.js",
+    "check:s10": "node check.js --lab ../lab/security-lab --station s10 --submission fixtures/s10-upload-class.js"
+  }
+}
