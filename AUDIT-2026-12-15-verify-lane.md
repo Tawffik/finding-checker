@@ -151,3 +151,40 @@ bug is live (3.3). It is the difference between "the requests behave" and "the
 finding's own claim about what it shows is true", it costs no new input, and the
 lab's pipeline already defines the rule, so the two consumers stop disagreeing
 about what a passing finding is.
+
+## 7. The verdict boundary (added 2026-12-15)
+
+- **Verdict:** `result.pass` in the JSON record, and `check.js`'s exit code.
+  `check.js` says so itself: "`pass` is the only field the episode reads".
+- **Record:** the same JSON - per arm, the control/attack/stillWorks responses,
+  the `why`, the evidence items, `lab_commit`, and the four prose checks.
+- **Consumer:** the episode drill, which reads `pass`.
+- **Does the consumer read the record?** No, by design: one boolean out of a
+  record that distinguishes a submission that failed from a lab that could not be
+  measured. That is the failure this repo had in its worst form (3.1): an
+  unseeded lab produced `pass: false`, indistinguishable from a bad finding.
+
+**Fixed, in the two places it can be:**
+
+1. The party that could not measure refuses before a verdict exists. An
+   unhonoured `--instance-secret` now exits `2` from `check.js` with no
+   `pass` field at all, so "could not measure" and "the finding failed" are
+   different values to a consumer, not the same `false`:
+
+   ```
+   $ node check.js --lab ../lab/security-lab --station s5 \
+         --submission fixtures/instance-s5-seeded.js --instance-secret abc123 --json /tmp/x.json
+   checker error: --instance-secret was given but the lab ... served no /lab/instance fingerprint ...
+   $ echo $?; test -f /tmp/x.json && echo "record written" || echo "no record written"
+   2
+   no record written
+   ```
+
+2. The record now carries the facts a consumer would need if it ever opened it:
+   `lab_commit`, `lab_expected`, per-arm `evidenceMissing`, and the `why` string
+   that names which of the four conditions failed (`control`, `attack`,
+   `stillWorks`, `evidence`) instead of one boolean.
+
+Still open: the drill reads only `pass`. If it should treat "could not measure"
+as a retry rather than a fail, it has to read exit code `2` - that is a change in
+the drill, which is outside this repo.
