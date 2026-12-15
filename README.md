@@ -27,7 +27,10 @@ Requirements: Node 22.5 or newer, and a checkout of
 [the lab](https://github.com/Tawffik/web-security-lab) beside this one. The
 checker reads the lab's head itself and prints it with every verdict, so it
 tells you which build answered instead of asking you to trust a hash in this
-file. Nothing else; no install, no dependencies.
+file. It also prints a `NOTE` when the head is not the commit it was written
+against (`EXPECTED_COMMIT` in `src/arms.js`); that pin is `688efd3`, which is in
+no lab checkout, so the note is printed on every run until the pin is set to the
+build the episodes actually quote. Nothing else; no install, no dependencies.
 
 ## What it does
 
@@ -42,6 +45,7 @@ arm answers it.
 | attack, `impact` | must succeed on the vulnerable build and fail on the fixed one. |
 | attack, `rejection` | must fail on **both** builds: the claim is that the thing cannot be done. |
 | stillWorks | optional; the rest of the app must keep working on both arms (default: 2xx). |
+| evidence | optional; when the submission exports `evidence({control, attack})`, every item it returns must be `present` on the arm where the finding claims the bug is live. The lab's own pipeline already fails a run on a missing item (`scripts/patch-pipeline.js`); until 2026-12-15 this checker accepted the same module and never called it, so those claims went unchecked here. |
 | four prose checks | see [SUBMISSION.md](SUBMISSION.md). |
 
 There is one code path for all fourteen stations. A station's difference lives
@@ -81,10 +85,17 @@ changes no station behaviour. To run seeded, apply
 and not in the lab, because the lab is the build the episodes quote and it
 should not move again.
 
-The lab's own suite runs 110/110 on the default path and fails on a seeded one,
+The lab's own suite runs 146/146 on the default path (measured 2026-12-15 against lab `0db5381`) and fails on a seeded one,
 by design: its assertions name order 1001 and 2001, which is exactly what the
 secret moves. The suite proves the default seed; the checker is what proves a
 claim about a seeded instance.
+
+The patch was written against an older `server.js` and stopped applying when the
+lab gained the `LAB_HOST` line: `git apply --check` refused it at `server.js:15`
+while `--instance-secret` silently ran the arms unseeded, and the seeded fixture
+then failed with "the control does not pass" as if the submission were wrong.
+On 2026-12-15 the patch was rebased onto lab `0db5381` and the checker now
+refuses the arm, by name, when a requested secret cannot be honoured.
 
 The lab then serves `GET /lab/instance` with a fingerprint (a hash, never the
 secret). A submission records it in `meta.instance`. The checker compares it

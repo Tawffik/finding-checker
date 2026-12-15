@@ -13,7 +13,7 @@
 // If a station ever needs its own code path here, the submission shape is
 // wrong. The station-specific part is data in the submission, never a branch.
 const path = require('node:path');
-const { startArm, buildId } = require('./arms');
+const { startArm, buildId, EXPECTED_COMMIT } = require('./arms');
 const ws = require('./ws');
 const { summarise } = require('./api');
 
@@ -76,6 +76,21 @@ async function runArm(mod, { labDir, build, gate, instanceSecret }) {
     record.attackAt = new Date().toISOString();
     record.attackBlocked = Boolean(mod.attackBlocked(record.attack));
 
+    // The lab's own pipeline calls evidence({control, attack}) and fails the run when
+    // an item is not present (scripts/patch-pipeline.js). This checker accepted the same
+    // module and never called it, so a finding's evidence claims went unchecked here.
+    // It is read on the arm where the finding claims the bug is live: on the fixed arm
+    // "the response carries the other tenant's row" is false by design.
+    if (typeof mod.evidence === 'function' && build !== 'fixed') {
+      try {
+        const items = mod.evidence({ control: record.control, attack: record.attack });
+        record.evidence = Array.isArray(items) ? items : [];
+        record.evidenceMissing = record.evidence.filter((i) => !i || !i.present).map((i) => (i && i.item) || 'an item with no name');
+      } catch (err) {
+        record.evidenceMissing = ['evidence() threw: ' + (err && err.message ? err.message : String(err))];
+      }
+    }
+
     if (typeof mod.stillWorks === 'function') {
       record.stillWorks = await mod.stillWorks(ctx);
       record.stillWorksOk = typeof mod.stillWorksOk === 'function'
@@ -96,13 +111,15 @@ async function runArm(mod, { labDir, build, gate, instanceSecret }) {
       ? record.attackBlocked === true
       : (build === 'fixed' ? record.attackBlocked === true : record.attackBlocked === false);
     const regressionHolds = record.stillWorksOk === undefined ? true : record.stillWorksOk;
-    record.ok = controlHolds && attackAsClaimed && regressionHolds;
+    const evidenceHolds = !record.evidenceMissing || record.evidenceMissing.length === 0;
+    record.ok = controlHolds && attackAsClaimed && regressionHolds && evidenceHolds;
     record.why = record.ok
       ? 'control holds, attack ' + (gate === 'rejection' ? 'cannot be made to work' : (build === 'fixed' ? 'is stopped' : 'succeeds')) + (record.stillWorksOk === undefined ? '' : ', still works')
       : [
           controlHolds ? null : 'the control does not pass, so the attack proves nothing',
           attackAsClaimed ? null : (gate === 'rejection' ? `the claimed exploit works on the ${build} build, so the rejection is false` : (build === 'fixed' ? 'the attack still succeeds on the fixed build' : `the attack does not succeed on the ${build} build`)),
-          regressionHolds ? null : 'the rest of the app stopped working'
+          regressionHolds ? null : 'the rest of the app stopped working',
+          evidenceHolds ? null : `the finding's own evidence is not there: ${record.evidenceMissing.join('; ')}`
         ].filter(Boolean).join('; ');
   } catch (err) {
     record.ok = false;
@@ -124,6 +141,7 @@ async function runSubmission({ labDir, submission, station, naive = false, insta
     submission: mod.meta.id || path.basename(String(submission)),
     gate: mod.gate || 'impact',
     lab_commit: buildId(labDir),
+    lab_expected: EXPECTED_COMMIT,
     arms: []
   };
   // Two arms (three with the "fix that fails" build), one after the other,
@@ -143,9 +161,16 @@ function lines(result) {
     if (arm.control) bits.push('control ' + summarise(arm.control) + (arm.controlOk ? ' [ok]' : ' [BROKEN]'));
     if (arm.attack) bits.push('attack ' + summarise(arm.attack) + (arm.attackBlocked ? ' [blocked]' : ' [succeeds]'));
     if (arm.stillWorks) bits.push('stillWorks ' + summarise(arm.stillWorks) + (arm.stillWorksOk ? ' [ok]' : ' [BROKEN]'));
+    if (arm.evidenceMissing && arm.evidenceMissing.length) bits.push('evidence MISSING ' + arm.evidenceMissing.length + ': ' + arm.evidenceMissing.join('; '));
     out.push(`${result.station} [${arm.build}] ${bits.join(' | ') || arm.error || ''} -> ${arm.ok ? 'PASS' : 'FAIL: ' + arm.why}`);
   }
   out.push(`${result.station} ${result.pass ? 'PASS' : 'FAIL'} (lab ${result.lab_commit || 'unknown'}, gate ${result.gate})`);
+  // arms.js says a mismatch with the pinned commit is "worth saying out loud". This is
+  // where it is said: the verdict stands, and the reader is told the build is not the one
+  // the checker was written against.
+  if (result.lab_expected && result.lab_commit !== result.lab_expected) {
+    out.push(`  NOTE the lab is at ${result.lab_commit}, not the pinned ${result.lab_expected}: the verdict was measured on this checkout, not the build the episodes quote.`);
+  }
   return out;
 }
 

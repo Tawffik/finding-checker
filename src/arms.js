@@ -61,6 +61,7 @@ async function startArm({ labDir, build, port, dataDir, instanceSecret }) {
 
   const base = `http://127.0.0.1:${chosenPort}`;
   const api = createApi(base);
+  let unseeded = null;
   for (let i = 0; i < 150; i += 1) {
     try {
       const res = await api.request('GET', '/api/health');
@@ -72,6 +73,17 @@ async function startArm({ labDir, build, port, dataDir, instanceSecret }) {
           const info = await api.request('GET', '/lab/instance');
           instance = info.status === 200 ? JSON.parse(info.body) : null;
         } catch { /* an unpatched lab has no instance route */ }
+        // Asking for a seeded instance and silently getting the default one scores a
+        // stranger's finding against a seed it was never written for: the control 404s
+        // and the verdict blames the submission. Refuse the arm instead. The refusal is
+        // raised outside the retry loop, or the loop's own catch would swallow it and
+        // report "the lab did not start".
+        if (instanceSecret && !(instance && instance.fingerprint)) {
+          unseeded = `--instance-secret was given but the lab at ${labDir} served no /lab/instance fingerprint, `
+            + 'so the arms are not seeded as that instance. Apply patches/0001-instance-secret.patch to the lab '
+            + 'checkout (git -C <lab> am <this repo>/patches/0001-instance-secret.patch) and run again.';
+          break;
+        }
         return {
           instance,
           build, base, port: chosenPort, dataDir: dir, api, proc,
@@ -88,6 +100,7 @@ async function startArm({ labDir, build, port, dataDir, instanceSecret }) {
     await new Promise((r) => setTimeout(r, 100));
   }
   try { proc.kill(); } catch { /* gone */ }
+  if (unseeded) throw new Error(unseeded);
   throw new Error(`the lab did not start on ${base} in ${build} mode\n${errors.join('').slice(-800)}`);
 }
 
