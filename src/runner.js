@@ -36,6 +36,37 @@ function defaultStillWorksOk(res) {
   return Boolean(res) && res.status >= 200 && res.status < 300;
 }
 
+// Which build answered this arm, from the party that answered it. Two sources:
+// GET /lab/build on a lab that has the route (commit, forced mode), and, on an
+// older lab, the build field the app already puts in its own s2 response. A check
+// that works before the lab change lands is worth more than the change.
+async function verifyBuild(arm, build) {
+  const info = arm.buildInfo;
+  if (info && info.commit) {
+    const pin = EXPECTED_COMMIT || '';
+    const same = pin.startsWith(String(info.commit)) || String(info.commit).startsWith(pin);
+    if (!same) {
+      return { source: '/lab/build', ok: false, why: `the lab reports build ${info.commit}, this checker is pinned to ${pin}` };
+    }
+    if (info.mode !== build) {
+      return { source: '/lab/build', ok: false, why: `this arm asked for ${build} and the lab reports mode ${info.mode}` };
+    }
+    return { source: '/lab/build', ok: true, why: `build ${String(info.commit).slice(0, 12)}, mode ${info.mode}` };
+  }
+  // No route: ask the app itself. s2's /checkout answers with the build that
+  // served it, unauthenticated, and every arm has its own throwaway database.
+  try {
+    const res = await arm.api.request('POST', '/checkout', { body: { product_id: 1, quantity: 1, price_cents: 100 } });
+    let echoed = null;
+    try { echoed = JSON.parse(res.body).build || null; } catch { echoed = null; }
+    if (!echoed) return { source: '/checkout', ok: false, why: `the app did not say which build answered (status ${res.status})` };
+    if (echoed !== build) return { source: '/checkout', ok: false, why: `this arm asked for ${build} and the app answered as ${echoed}` };
+    return { source: '/checkout', ok: true, why: `the app answered as ${echoed}` };
+  } catch (err) {
+    return { source: '/checkout', ok: false, why: 'the build probe threw: ' + (err && err.message ? err.message : String(err)) };
+  }
+}
+
 async function runArm(mod, { labDir, build, gate, instanceSecret }) {
   const arm = await startArm({ labDir, build, instanceSecret });
   const started = new Date().toISOString();
@@ -81,6 +112,8 @@ async function runArm(mod, { labDir, build, gate, instanceSecret }) {
     // module and never called it, so a finding's evidence claims went unchecked here.
     // It is read on the arm where the finding claims the bug is live: on the fixed arm
     // "the response carries the other tenant's row" is false by design.
+    record.buildCheck = await verifyBuild(arm, build);
+
     if (typeof mod.evidence === 'function' && build !== 'fixed') {
       try {
         const items = mod.evidence({ control: record.control, attack: record.attack });
@@ -112,14 +145,16 @@ async function runArm(mod, { labDir, build, gate, instanceSecret }) {
       : (build === 'fixed' ? record.attackBlocked === true : record.attackBlocked === false);
     const regressionHolds = record.stillWorksOk === undefined ? true : record.stillWorksOk;
     const evidenceHolds = !record.evidenceMissing || record.evidenceMissing.length === 0;
-    record.ok = controlHolds && attackAsClaimed && regressionHolds && evidenceHolds;
+    const buildHolds = Boolean(record.buildCheck && record.buildCheck.ok);
+    record.ok = controlHolds && attackAsClaimed && regressionHolds && evidenceHolds && buildHolds;
     record.why = record.ok
       ? 'control holds, attack ' + (gate === 'rejection' ? 'cannot be made to work' : (build === 'fixed' ? 'is stopped' : 'succeeds')) + (record.stillWorksOk === undefined ? '' : ', still works')
       : [
           controlHolds ? null : 'the control does not pass, so the attack proves nothing',
           attackAsClaimed ? null : (gate === 'rejection' ? `the claimed exploit works on the ${build} build, so the rejection is false` : (build === 'fixed' ? 'the attack still succeeds on the fixed build' : `the attack does not succeed on the ${build} build`)),
           regressionHolds ? null : 'the rest of the app stopped working',
-          evidenceHolds ? null : `the finding's own evidence is not there: ${record.evidenceMissing.join('; ')}`
+          evidenceHolds ? null : `the finding's own evidence is not there: ${record.evidenceMissing.join('; ')}`,
+          buildHolds ? null : `the wrong build answered this arm: ${record.buildCheck ? record.buildCheck.why : 'no build check ran'}`
         ].filter(Boolean).join('; ');
   } catch (err) {
     record.ok = false;
@@ -162,14 +197,19 @@ function lines(result) {
     if (arm.attack) bits.push('attack ' + summarise(arm.attack) + (arm.attackBlocked ? ' [blocked]' : ' [succeeds]'));
     if (arm.stillWorks) bits.push('stillWorks ' + summarise(arm.stillWorks) + (arm.stillWorksOk ? ' [ok]' : ' [BROKEN]'));
     if (arm.evidenceMissing && arm.evidenceMissing.length) bits.push('evidence MISSING ' + arm.evidenceMissing.length + ': ' + arm.evidenceMissing.join('; '));
+    if (arm.buildCheck) bits.push('build ' + (arm.buildCheck.ok ? 'confirmed' : 'MISMATCH') + ' (' + arm.buildCheck.source + ': ' + arm.buildCheck.why + ')');
     out.push(`${result.station} [${arm.build}] ${bits.join(' | ') || arm.error || ''} -> ${arm.ok ? 'PASS' : 'FAIL: ' + arm.why}`);
   }
   out.push(`${result.station} ${result.pass ? 'PASS' : 'FAIL'} (lab ${result.lab_commit || 'unknown'}, gate ${result.gate})`);
   // arms.js says a mismatch with the pinned commit is "worth saying out loud". This is
   // where it is said: the verdict stands, and the reader is told the build is not the one
   // the checker was written against.
-  if (result.lab_expected && result.lab_commit !== result.lab_expected) {
-    out.push(`  NOTE the lab is at ${result.lab_commit}, not the pinned ${result.lab_expected}: the verdict was measured on this checkout, not the build the episodes quote.`);
+  // Only when the lab could not name its own build: with /lab/build the arms have
+  // already been refused on a mismatch, so the git head of the checkout is not the
+  // identity that matters and saying it would be noise.
+  const probed = result.arms.some((a) => a.buildCheck && a.buildCheck.source === '/checkout');
+  if (probed && result.lab_expected) {
+    out.push(`  NOTE this lab has no /lab/build, so the only identity is the checkout's head (${result.lab_commit}); the arms were confirmed by what the app answered, not by a commit.`);
   }
   return out;
 }

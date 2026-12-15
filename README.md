@@ -19,7 +19,11 @@ node check.js --lab ../lab/security-lab --station s5 \
               --submission fixtures/s5-bola-order-read.js
 ```
 
-Exit 0 only when every gate passes. `--json out.json` writes the full record;
+Exit 0 only when every gate passes, 1 when a gate fails, 2 when nothing could be
+measured (a requested instance secret the lab cannot honour, a lab that did not
+start). Exit 2 is not a verdict about the finding and should be retried: the
+estate speaks one language, 0 pass, 1 failed, 2 could not measure, 3 refused.
+`--json out.json` writes the full record;
 `--naive` adds the "fix that fails" build as a third arm; `--instance-secret`
 seeds the lab as one learner's instance (see below).
 
@@ -28,9 +32,12 @@ Requirements: Node 22.5 or newer, and a checkout of
 checker reads the lab's head itself and prints it with every verdict, so it
 tells you which build answered instead of asking you to trust a hash in this
 file. It also prints a `NOTE` when the head is not the commit it was written
-against (`EXPECTED_COMMIT` in `src/arms.js`); that pin is `688efd3`, which is in
-no lab checkout, so the note is printed on every run until the pin is set to the
-build the episodes actually quote. Nothing else; no install, no dependencies.
+against (`EXPECTED_COMMIT` in `src/arms.js`). The pin is `0db538157ec6`, the
+build of record the lab reports at `GET /lab/build`, and the arm fails when the
+lab reports anything else, or when the mode that answered is not the mode the arm
+asked for. On a lab without that route the checker asks the app itself: s2's
+`/checkout` answers with the build that served it, so the check works before the
+lab change lands too. Nothing else; no install, no dependencies.
 
 ## What it does
 
@@ -45,6 +52,7 @@ arm answers it.
 | attack, `impact` | must succeed on the vulnerable build and fail on the fixed one. |
 | attack, `rejection` | must fail on **both** builds: the claim is that the thing cannot be done. |
 | stillWorks | optional; the rest of the app must keep working on both arms (default: 2xx). |
+| build | the arm has to be the build it claims: the commit from `GET /lab/build` must match the pin and the mode must match the arm, or, on a lab without that route, the app's own `build` field from `/checkout` must match the arm. |
 | evidence | optional; when the submission exports `evidence({control, attack})`, every item it returns must be `present` on the arm where the finding claims the bug is live. The lab's own pipeline already fails a run on a missing item (`scripts/patch-pipeline.js`); until 2026-12-15 this checker accepted the same module and never called it, so those claims went unchecked here. |
 | four prose checks | see [SUBMISSION.md](SUBMISSION.md). |
 

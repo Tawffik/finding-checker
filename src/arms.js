@@ -12,10 +12,12 @@ const os = require('node:os');
 const path = require('node:path');
 const { createApi } = require('./api');
 
-// The lab this checker was built against. Recorded, not enforced by a hash of
-// the working tree: a dirty checkout is normal during an episode, but the
-// episode chip quotes this commit, so a mismatch is worth saying out loud.
-const EXPECTED_COMMIT = '688efd3';
+// The lab this checker was built against, and the one build of record the lab
+// itself reports at GET /lab/build. A mismatch fails the arm: a verdict measured
+// against a build nobody can identify is not a verdict about the episode's build.
+// The old pin, 688efd3, was in no lab history at all, which is how this went
+// unnoticed: a chip that reads like a reference and resolves to nothing.
+const EXPECTED_COMMIT = '0db538157ec62cdf3240badfa50800183361950b';
 
 function buildId(labDir) {
   const out = spawnSync('git', ['-C', labDir, 'rev-parse', '--short', 'HEAD'], { encoding: 'utf8' });
@@ -73,6 +75,15 @@ async function startArm({ labDir, build, port, dataDir, instanceSecret }) {
           const info = await api.request('GET', '/lab/instance');
           instance = info.status === 200 ? JSON.parse(info.body) : null;
         } catch { /* an unpatched lab has no instance route */ }
+        // What build this arm is, in the lab's own words. Absent on a lab older
+        // than the /lab/build route; the runner falls back to a request-level
+        // probe then (see verifyBuild in src/runner.js).
+        let buildInfo = null;
+        try {
+          const res = await api.request('GET', '/lab/build');
+          buildInfo = res.status === 200 ? JSON.parse(res.body) : null;
+        } catch { /* no route on this lab */ }
+
         // Asking for a seeded instance and silently getting the default one scores a
         // stranger's finding against a seed it was never written for: the control 404s
         // and the verdict blames the submission. Refuse the arm instead. The refusal is
@@ -86,6 +97,7 @@ async function startArm({ labDir, build, port, dataDir, instanceSecret }) {
         }
         return {
           instance,
+          buildInfo,
           build, base, port: chosenPort, dataDir: dir, api, proc,
           clock: {
             advance(ms) { offset += ms; fs.writeFileSync(clockFile, JSON.stringify({ offset_ms: offset })); return offset; },

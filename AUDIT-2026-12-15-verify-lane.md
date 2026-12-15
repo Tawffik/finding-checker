@@ -188,3 +188,42 @@ about what a passing finding is.
 Still open: the drill reads only `pass`. If it should treat "could not measure"
 as a retry rather than a fail, it has to read exit code `2` - that is a change in
 the drill, which is outside this repo.
+
+## 8. The build gate, after the decision (2026-12-15)
+
+The lab's build of record is now `0db538157ec6` (a `BUILD` file in the lab, served
+at `GET /lab/build`), so the pin is that commit and the arm is refused when the
+lab reports another one, or reports a mode that is not the mode the arm asked for:
+
+```
+$ node check.js --lab ../lab/security-lab --station s5 --submission fixtures/s5-bola-order-read.js
+s5 [vuln] ... | build confirmed (/lab/build: build 0db538157ec6, mode vuln) -> PASS
+s5 [fixed] ... | build confirmed (/lab/build: build 0db538157ec6, mode fixed) -> PASS
+s5 PASS (lab c5c2c86, gate impact)
+```
+
+Seeded case, pin set to a wrong commit:
+
+```
+$ # EXPECTED_COMMIT = 'deadbeefdeadbeef'
+s5 [vuln] ... | build MISMATCH (/lab/build: the lab reports build 0db538157ec6..., this checker is pinned to deadbeefdeadbeef) -> FAIL: the wrong build answered this arm: ...
+s5 FAIL
+$ echo $?
+1
+```
+
+And the interim, which works on a lab that has no `/lab/build` at all: the app's
+own `build` field from `s2`'s `/checkout`, compared with the arm's requested mode.
+
+```
+$ node check.js --lab /tmp/lab-old --station s5 --submission fixtures/s5-bola-order-read.js
+s5 [vuln] ... | build confirmed (/checkout: the app answered as vuln) -> PASS
+s5 [fixed] ... | build confirmed (/checkout: the app answered as fixed) -> PASS
+  NOTE this lab has no /lab/build, so the only identity is the checkout's head (0db5381); the arms were confirmed by what the app answered, not by a commit.
+```
+
+All fourteen stations' fixtures still pass, two arms each, build confirmed.
+
+Exit contract, now shared across the estate: 0 pass, 1 failed, 2 could not
+measure, 3 refused. An unhonoured instance secret or a lab that did not start
+exits 2 and writes no record, so the drill can retry instead of recording a fail.
